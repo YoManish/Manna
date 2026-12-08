@@ -1,0 +1,171 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Manna</title>
+<style>
+  body{margin:0;padding:16px;font-family:system-ui,sans-serif;color:#fff;min-height:100vh;box-sizing:border-box;
+       background:linear-gradient(#2b1055,#b8446b 55%,#f79d5c) fixed}
+  main{max-width:420px;margin:auto}
+  h1{text-align:center;margin:4px 0}
+  p{text-align:center;margin:6px 0 12px}
+  section{background:rgba(0,0,0,.3);border-radius:16px;padding:12px;margin-bottom:12px}
+  h2{font-size:15px;margin:0 0 10px}
+  button,input{font:inherit;border:0;border-radius:12px;padding:12px;box-sizing:border-box}
+  button{background:#fff;color:#2b1055;font-weight:600;cursor:pointer}
+  button:disabled{opacity:.5}
+  input[type=text]{width:100%;margin-bottom:8px}
+  input[type=range]{width:100%;padding:0}
+  .grid{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}
+  .wide{width:100%}
+  label{display:block;margin-bottom:8px}
+</style>
+</head>
+<body>
+<main>
+  <h1>Manna</h1>
+  <p id="status">Not connected</p>
+  <button id="connect" class="wide">Connect</button>
+  <p id="mood">&nbsp;</p>
+
+  <fieldset id="controls" disabled style="border:0;padding:0;margin:0">
+    <section>
+      <h2>Feelings</h2>
+      <div class="grid">
+        <button data-cmd="M:happy">Happy</button>
+        <button data-cmd="M:excited">Excited</button>
+        <button data-cmd="M:love">Love</button>
+        <button data-cmd="M:surprised">Surprised</button>
+        <button data-cmd="M:angry">Angry</button>
+        <button data-cmd="M:dizzy">Dizzy</button>
+        <button data-cmd="M:scared">Scared</button>
+        <button data-cmd="M:wake">Wake up</button>
+        <button data-cmd="M:idle">Relax</button>
+      </div>
+    </section>
+
+    <section>
+      <h2>Send a message</h2>
+      <input type="text" id="text" maxlength="45" placeholder="Type something">
+      <button id="send" class="wide">Show on Manna</button>
+    </section>
+
+    <section>
+      <h2>Move her arms</h2>
+      <label><input type="checkbox" id="puppet"> Puppet mode</label>
+      <label>Left <input type="range" id="left" min="30" max="150" value="90"></label>
+      <label>Right <input type="range" id="right" min="30" max="150" value="90"></label>
+    </section>
+
+    <section>
+      <label><input type="checkbox" id="mute"> Mute her sounds</label>
+    </section>
+  </fieldset>
+</main>
+
+<script>
+const SERVICE = '6e400001-b5a3-f393-e0a9-e50e24dcca9e';
+const TO_ROBOT = '6e400002-b5a3-f393-e0a9-e50e24dcca9e';
+const FROM_ROBOT = '6e400003-b5a3-f393-e0a9-e50e24dcca9e';
+const $ = id => document.getElementById(id);
+
+let rx = null;
+let queue = Promise.resolve();
+let incoming = '';
+
+function setConnected(on, message) {
+  $('status').textContent = message;
+  $('controls').disabled = !on;
+  $('connect').disabled = on;
+  if (!on) { rx = null; $('mood').innerHTML = '&nbsp;'; $('puppet').checked = false; }
+}
+
+// One write at a time, in pieces of 20 bytes
+function send(line) {
+  if (!rx) return;
+  const target = rx;
+  const data = new TextEncoder().encode(line + '\n');
+  queue = queue.then(async () => {
+    for (let i = 0; i < data.length; i += 20) {
+      await target.writeValue(data.slice(i, i + 20));
+    }
+  }).catch(err => { $('status').textContent = 'Send failed: ' + err.message; });
+}
+
+function onData(event) {
+  incoming += new TextDecoder().decode(event.target.value);
+  const lines = incoming.split('\n');
+  incoming = lines.pop();
+  for (const line of lines) {
+    if (line.startsWith('MD:')) $('mood').textContent = 'Manna is ' + line.slice(3).trim();
+  }
+}
+
+$('connect').onclick = async () => {
+  if (!navigator.bluetooth) {
+    setConnected(false, 'No Bluetooth here. Use Chrome on Android or Bluefy on iPhone.');
+    return;
+  }
+  try {
+    const device = await navigator.bluetooth.requestDevice({
+      filters: [{ namePrefix: 'EMO' }, { services: [SERVICE] }],
+      optionalServices: [SERVICE]
+    });
+    $('status').textContent = 'Connecting...';
+    device.ongattserverdisconnected = () => setConnected(false, 'Disconnected');
+    const server = await device.gatt.connect();
+    const service = await server.getPrimaryService(SERVICE);
+    const tx = await service.getCharacteristic(FROM_ROBOT);
+    tx.oncharacteristicvaluechanged = onData;
+    await tx.startNotifications();
+    rx = await service.getCharacteristic(TO_ROBOT);
+    queue = Promise.resolve();
+    incoming = '';
+    setConnected(true, 'Connected');
+    send('H');
+    send('V:' + ($('mute').checked ? 1 : 0));
+  } catch (err) {
+    setConnected(false, 'Could not connect: ' + err.message);
+  }
+};
+
+document.querySelectorAll('[data-cmd]').forEach(button => {
+  button.onclick = () => {
+    if ($('puppet').checked) { $('puppet').checked = false; send('U:0'); }
+    send(button.dataset.cmd);
+  };
+});
+
+$('send').onclick = () => {
+  const text = $('text').value.replace(/[^\x20-\x7E]/g, '').trim();
+  if (!text) return;
+  if ($('puppet').checked) { $('puppet').checked = false; send('U:0'); }
+  send('T:' + text);
+  $('text').value = '';
+};
+
+$('puppet').onchange = () => {
+  send('U:' + ($('puppet').checked ? 1 : 0));
+  $('left').value = $('right').value = 90;
+};
+
+let lastArm = 0, armTimer = null;
+function sendArms() {
+  clearTimeout(armTimer);
+  const wait = Math.max(0, 80 - (Date.now() - lastArm));
+  armTimer = setTimeout(() => {
+    lastArm = Date.now();
+    // the right servo is mirrored, so flip it to make "slide right" match on both
+    send('A:' + $('left').value + ',' + (180 - $('right').value));
+  }, wait);
+}
+$('left').oninput = $('right').oninput = () => {
+  if (!$('puppet').checked) { $('puppet').checked = true; send('U:1'); }
+  sendArms();
+};
+
+$('mute').onchange = () => send('V:' + ($('mute').checked ? 1 : 0));
+</script>
+</body>
+</html>
