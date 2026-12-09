@@ -1,0 +1,64 @@
+
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Manna - Spotify Login</title>
+    <style>
+        body {
+            background: #121212;
+            color: white;
+            font-family: Arial, sans-serif;
+            text-align: center;
+            padding: 60px 20px;
+        }
+
+        h1 {
+            color: #1DB954;
+        }
+    </style>
+</head>
+<body>
+
+    <h1>Manna Spotify</h1>
+    <p id="message">Completing Spotify authentication...</p>
+
+    <script>
+        const params = new URLSearchParams(window.location.search);
+
+        const code = params.get("code");
+        const state = params.get("state");
+        const error = params.get("error");
+
+        const message = document.getElementById("message");
+
+        if (error) {
+            message.textContent = "Spotify login failed: " + error;
+        }
+        else if (!code || !state) {
+            message.textContent = "Missing authorization code or state.";
+        }
+        else {
+            const separator = state.lastIndexOf("-");
+
+            if (separator === -1) {
+                message.textContent = "Invalid authentication state.";
+            }
+            else {
+                const spotIp = state.substring(0, separator);
+
+                const target = new URL("http://" + spotIp + "/cb");
+
+                target.searchParams.set("code", code);
+                target.searchParams.set("state", state);
+
+                message.textContent = "Returning authorization to Manna...";
+
+                window.location.replace(target.toString());
+            }
+        }
+    </script>
+
+</body>
+</html>
